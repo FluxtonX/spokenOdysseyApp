@@ -88,9 +88,12 @@ import '../../features/store/presentation/cubits/store_cubit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Smart Glasses
+import '../../features/smart_glasses/data/datasources/glasses_ai_remote_datasource.dart';
 import '../../features/smart_glasses/data/datasources/glasses_local_datasource.dart';
 import '../../features/smart_glasses/data/datasources/glasses_remote_datasource.dart';
+import '../../features/smart_glasses/data/repositories/glasses_ai_repository_impl.dart';
 import '../../features/smart_glasses/data/repositories/glasses_repository_impl.dart';
+import '../../features/smart_glasses/domain/repositories/glasses_ai_repository.dart';
 import '../../features/smart_glasses/domain/repositories/glasses_repository.dart';
 import '../../features/smart_glasses/presentation/cubit/glasses_ai_chat_cubit.dart';
 import '../../features/smart_glasses/presentation/cubit/glasses_cubit.dart';
@@ -119,6 +122,9 @@ Future<void> initServiceLocator() async {
   );
   sl.registerLazySingleton<GlassesLocalDataSource>(
     () => GlassesLocalDataSourceImpl(sharedPreferences: sl()),
+  );
+  sl.registerLazySingleton<GlassesAiRemoteDataSource>(
+    () => GlassesAiRemoteDataSourceImpl(apiClient: sl()),
   );
   sl.registerLazySingleton<AuthRemoteDataSource>(
     () => AuthRemoteDataSourceImpl(apiClient: sl()),
@@ -160,6 +166,9 @@ Future<void> initServiceLocator() async {
   // Repositories
   sl.registerLazySingleton<GlassesRepository>(
     () => GlassesRepositoryImpl(remoteDataSource: sl(), localDataSource: sl()),
+  );
+  sl.registerLazySingleton<GlassesAiRepository>(
+    () => GlassesAiRepositoryImpl(remoteDataSource: sl()),
   );
   sl.registerLazySingleton<AuthRepository>(
     () => AuthRepositoryImpl(
@@ -213,7 +222,11 @@ Future<void> initServiceLocator() async {
   sl.registerLazySingleton(() => ConnectivityCubit(networkInfo: sl()));
   sl.registerLazySingleton(() => GlassesCubit(repository: sl()));
   sl.registerLazySingleton(
-    () => GlassesAiChatCubit(repository: sl(), networkInfo: sl()),
+    () => GlassesAiChatCubit(
+      repository: sl(),
+      aiRepository: sl(),
+      networkInfo: sl(),
+    ),
   );
   sl.registerLazySingleton(
     () => AuthCubit(

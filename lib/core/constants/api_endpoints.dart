@@ -131,6 +131,9 @@ class ApiEndpoints {
   // AI Family Historian Endpoints
   static String get aiHistorianChat => '$baseUrl/ai/family-historian/chat';
   static String get aiHistorianStatus => '$baseUrl/ai/family-historian/status';
+
+  // Smart Glasses AI voice chat: the recorded question in, the answer out.
+  static String get glassesVoiceChat => '$baseUrl/ai/glasses/voice-chat';
   static String get insightsSummary => '$baseUrl/insights/summary';
 
   // Story Layers Endpoints

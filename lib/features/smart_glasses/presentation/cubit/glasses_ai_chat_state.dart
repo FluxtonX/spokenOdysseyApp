@@ -16,7 +16,20 @@ class GlassesAiChatState {
   /// Why the session ended (see [GlassesAiChatEnded.reason]).
   final String endReason;
   final GlassesAiAnswerStatus answer;
+
+  /// What the user asked (speech-to-text on the server).
+  final String transcript;
   final String answerText;
+
+  /// The spoken answer: its URL, and the local copy once downloaded.
+  final String answerAudioUrl;
+  final String answerAudioPath;
+
+  /// Shown for [GlassesAiAnswerStatus.failed].
+  final String answerError;
+
+  /// One-off status line, e.g. a button press that was ignored.
+  final String notice;
   final String imagePath;
 
   /// The session's voice data once analysed and saved (null until then).
@@ -37,7 +50,12 @@ class GlassesAiChatState {
     this.duration = Duration.zero,
     this.endReason = '',
     this.answer = GlassesAiAnswerStatus.none,
+    this.transcript = '',
     this.answerText = '',
+    this.answerAudioUrl = '',
+    this.answerAudioPath = '',
+    this.answerError = '',
+    this.notice = '',
     this.imagePath = '',
     this.audio,
     this.offline = false,
@@ -48,6 +66,23 @@ class GlassesAiChatState {
       phase == GlassesAiChatPhase.listening ||
       phase == GlassesAiChatPhase.receiving;
 
+  /// The answer to the last session is still on its way.
+  bool get isAnswerBusy =>
+      answer == GlassesAiAnswerStatus.preparing ||
+      answer == GlassesAiAnswerStatus.sending ||
+      answer == GlassesAiAnswerStatus.thinking;
+
+  bool get hasAnswerAudio =>
+      answerAudioPath.isNotEmpty || answerAudioUrl.isNotEmpty;
+
+  /// The last question can be sent again (it failed and its voice is saved).
+  bool get canRetryAnswer =>
+      phase == GlassesAiChatPhase.ended &&
+      (answer == GlassesAiAnswerStatus.internetRequired ||
+          answer == GlassesAiAnswerStatus.timeout ||
+          answer == GlassesAiAnswerStatus.failed) &&
+      (audio?.isPlayable ?? false);
+
   GlassesAiChatState copyWith({
     GlassesAiChatPhase? phase,
     int? sessionId,
@@ -57,7 +92,12 @@ class GlassesAiChatState {
     Duration? duration,
     String? endReason,
     GlassesAiAnswerStatus? answer,
+    String? transcript,
     String? answerText,
+    String? answerAudioUrl,
+    String? answerAudioPath,
+    String? answerError,
+    String? notice,
     String? imagePath,
     GlassesAiChatAudio? audio,
     bool? offline,
@@ -72,7 +112,12 @@ class GlassesAiChatState {
       duration: duration ?? this.duration,
       endReason: endReason ?? this.endReason,
       answer: answer ?? this.answer,
+      transcript: transcript ?? this.transcript,
       answerText: answerText ?? this.answerText,
+      answerAudioUrl: answerAudioUrl ?? this.answerAudioUrl,
+      answerAudioPath: answerAudioPath ?? this.answerAudioPath,
+      answerError: answerError ?? this.answerError,
+      notice: notice ?? this.notice,
       imagePath: imagePath ?? this.imagePath,
       audio: audio ?? this.audio,
       offline: offline ?? this.offline,

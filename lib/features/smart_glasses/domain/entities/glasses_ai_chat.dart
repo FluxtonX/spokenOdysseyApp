@@ -19,22 +19,32 @@ enum GlassesAiChatPhase {
   ended,
 }
 
-/// What happened to the AI answer once a session ended.
+/// Where the AI answer to a session stands. Every path ends in [received],
+/// [internetRequired], [timeout], [failed] or [noVoice].
 enum GlassesAiAnswerStatus {
   /// The session is still running.
   none,
 
-  /// The session ended; waiting for an answer.
-  waiting,
+  /// The session ended; the recorded voice is being saved as a file.
+  preparing,
 
-  /// An answer arrived.
+  /// The recorded question is being uploaded.
+  sending,
+
+  /// Uploaded; the server is working on the answer.
+  thinking,
+
+  /// The answer arrived.
   received,
 
-  /// No answer arrived and the phone has no internet connection.
+  /// The phone has no internet connection, so the question wasn't answered.
   internetRequired,
 
-  /// No answer arrived although the phone is online.
-  noAnswer,
+  /// No answer within the time limit.
+  timeout,
+
+  /// The server or the phone reported an error (see the state's message).
+  failed,
 
   /// The session carried no voice data, so there is nothing to answer.
   noVoice,

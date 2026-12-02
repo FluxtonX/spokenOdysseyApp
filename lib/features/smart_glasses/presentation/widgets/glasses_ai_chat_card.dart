@@ -24,15 +24,19 @@ class GlassesAiChatCard extends StatefulWidget {
 class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
   final AudioPlayer _player = AudioPlayer();
   StreamSubscription<PlayerState>? _playerSub;
-  String? _playingPath;
+
+  /// What is playing: a file path, or [_answerKey] for the spoken answer.
+  String? _playingKey;
   bool _showDetails = false;
+
+  static const _answerKey = 'answer';
 
   @override
   void initState() {
     super.initState();
     _playerSub = _player.playerStateStream.listen((s) {
       if (s.processingState == ProcessingState.completed && mounted) {
-        setState(() => _playingPath = null);
+        setState(() => _playingKey = null);
       }
     });
   }
@@ -44,30 +48,48 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
     super.dispose();
   }
 
-  Future<void> _togglePlay(String path) async {
-    if (_playingPath == path) {
+  Future<void> _togglePlay(
+    String key, {
+    String? filePath,
+    String? url,
+    String error = 'This recording can\'t be played.',
+  }) async {
+    if (_playingKey == key) {
       await _player.stop();
-      if (mounted) setState(() => _playingPath = null);
+      if (mounted) setState(() => _playingKey = null);
       return;
     }
     try {
       await _player.stop();
-      await _player.setFilePath(path);
-      if (mounted) setState(() => _playingPath = path);
+      if (filePath != null && filePath.isNotEmpty) {
+        await _player.setFilePath(filePath);
+      } else {
+        await _player.setUrl(url!);
+      }
+      if (mounted) setState(() => _playingKey = key);
       await _player.play();
     } catch (_) {
       if (!mounted) return;
-      setState(() => _playingPath = null);
+      setState(() => _playingKey = null);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text(
-            'This recording can\'t be played.',
-            style: GoogleFonts.outfit(),
-          ),
+          content: Text(error, style: GoogleFonts.outfit()),
         ),
       );
     }
+  }
+
+  /// Plays the downloaded answer, or streams it while the download runs.
+  /// Whether it is heard on the glasses or the phone follows the system
+  /// audio route (glasses speaker when they are the connected audio device).
+  void _playAnswer(GlassesAiChatState state) {
+    _togglePlay(
+      _answerKey,
+      filePath: state.answerAudioPath,
+      url: state.answerAudioUrl,
+      error: 'The answer audio can\'t be played.',
+    );
   }
 
   @override
@@ -78,10 +100,10 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
     return BlocConsumer<GlassesAiChatCubit, GlassesAiChatState>(
       listenWhen: (a, b) => a.sessionId != b.sessionId,
       listener: (context, state) {
-        // A new session replaces the old recording.
-        if (_playingPath != null) {
+        // A new session replaces the old recording and answer.
+        if (_playingKey != null) {
           _player.stop();
-          setState(() => _playingPath = null);
+          setState(() => _playingKey = null);
         }
       },
       builder: (context, state) {
@@ -99,13 +121,21 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _Header(state: state),
+                    if (state.notice.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _StatusBanner(
+                        icon: Icons.info_outline_rounded,
+                        color: AppColors.warning,
+                        text: state.notice,
+                      ),
+                    ],
                     if (state.phase != GlassesAiChatPhase.idle) ...[
                       const SizedBox(height: 14),
                       _Stats(state: state),
                     ],
                     if (state.phase == GlassesAiChatPhase.ended) ...[
                       const SizedBox(height: 12),
-                      _AnswerStatus(state: state),
+                      _answerSection(state),
                     ],
                     if (state.audio != null) ...[
                       const SizedBox(height: 12),
@@ -143,8 +173,9 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
             if (audio.isPlayable)
               _PlayButton(
                 label: 'Play voice',
-                playing: _playingPath == audio.audioPath,
-                onTap: () => _togglePlay(audio.audioPath),
+                playing: _playingKey == audio.audioPath,
+                onTap: () =>
+                    _togglePlay(audio.audioPath, filePath: audio.audioPath),
               ),
           ],
         ),
@@ -187,8 +218,11 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
                 ),
                 _PlayButton(
                   label: 'Play raw',
-                  playing: _playingPath == audio.rawAsPcmPath,
-                  onTap: () => _togglePlay(audio.rawAsPcmPath),
+                  playing: _playingKey == audio.rawAsPcmPath,
+                  onTap: () => _togglePlay(
+                    audio.rawAsPcmPath,
+                    filePath: audio.rawAsPcmPath,
+                  ),
                 ),
               ],
             ),
@@ -196,6 +230,75 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
         ],
       ],
     );
+  }
+
+  Widget _answerSection(GlassesAiChatState state) {
+    final retry = state.canRetryAnswer
+        ? context.read<GlassesAiChatCubit>().retryAnswer
+        : null;
+    switch (state.answer) {
+      case GlassesAiAnswerStatus.none:
+        return const SizedBox.shrink();
+      case GlassesAiAnswerStatus.preparing:
+        return const _StatusBanner(
+          icon: Icons.hourglass_top_rounded,
+          color: AppColors.primary,
+          text: 'Preparing your voice…',
+          busy: true,
+        );
+      case GlassesAiAnswerStatus.sending:
+        return const _StatusBanner(
+          icon: Icons.cloud_upload_outlined,
+          color: AppColors.primary,
+          text: 'Sending your voice…',
+          busy: true,
+        );
+      case GlassesAiAnswerStatus.thinking:
+        return const _StatusBanner(
+          icon: Icons.psychology_outlined,
+          color: AppColors.primary,
+          text: 'Thinking…',
+          busy: true,
+        );
+      case GlassesAiAnswerStatus.received:
+        return _AnswerView(
+          state: state,
+          playing: _playingKey == _answerKey,
+          onPlay: state.hasAnswerAudio ? () => _playAnswer(state) : null,
+        );
+      case GlassesAiAnswerStatus.internetRequired:
+        return _StatusBanner(
+          icon: Icons.wifi_off_rounded,
+          color: AppColors.error,
+          text:
+              'Internet required. Your phone is offline, so your question '
+              'can\'t be answered. Your recorded voice is kept below — '
+              'connect to the internet and tap Try again.',
+          onRetry: retry,
+        );
+      case GlassesAiAnswerStatus.timeout:
+        return _StatusBanner(
+          icon: Icons.timer_off_outlined,
+          color: AppColors.warning,
+          text: 'Answer took too long, try again.',
+          onRetry: retry,
+        );
+      case GlassesAiAnswerStatus.failed:
+        return _StatusBanner(
+          icon: Icons.error_outline_rounded,
+          color: AppColors.error,
+          text: state.answerError,
+          onRetry: retry,
+        );
+      case GlassesAiAnswerStatus.noVoice:
+        return const _StatusBanner(
+          icon: Icons.mic_off_rounded,
+          color: AppColors.warning,
+          text:
+              'No voice data reached the app. Press the AI button and speak '
+              'again.',
+        );
+    }
   }
 }
 
@@ -210,8 +313,10 @@ class _Header extends StatelessWidget {
       GlassesAiChatPhase.idle => (
         Icons.mic_none_rounded,
         AppColors.primary,
-        'Press the AI button on your glasses',
-        'Then speak. The voice data the glasses send shows up here.',
+        'Ask the AI with your glasses',
+        'Press the AI button on your glasses and ask one question. Recording '
+            'stops by itself after about 10 seconds — your answer is prepared '
+            'after that.',
       ),
       GlassesAiChatPhase.listening => (
         Icons.hearing_rounded,
@@ -356,48 +461,24 @@ class _Stat extends StatelessWidget {
   }
 }
 
-class _AnswerStatus extends StatelessWidget {
-  final GlassesAiChatState state;
+/// One answer status line: icon (or spinner), text, optional Try again.
+class _StatusBanner extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+  final bool busy;
+  final VoidCallback? onRetry;
 
-  const _AnswerStatus({required this.state});
+  const _StatusBanner({
+    required this.icon,
+    required this.color,
+    required this.text,
+    this.busy = false,
+    this.onRetry,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final (icon, color, text) = switch (state.answer) {
-      GlassesAiAnswerStatus.waiting => (
-        Icons.hourglass_top_rounded,
-        AppColors.primary,
-        'Waiting for the AI answer…',
-      ),
-      GlassesAiAnswerStatus.received => (
-        Icons.smart_toy_outlined,
-        AppColors.success,
-        state.answerText,
-      ),
-      GlassesAiAnswerStatus.internetRequired => (
-        Icons.wifi_off_rounded,
-        AppColors.error,
-        'Internet required. Your phone is offline, so the AI can\'t answer. '
-            'Connect to the internet and press the AI button again.',
-      ),
-      GlassesAiAnswerStatus.noAnswer => (
-        Icons.info_outline_rounded,
-        AppColors.warning,
-        'No AI answer received. AI answers need an internet connection — '
-            'check it and press the AI button again.',
-      ),
-      GlassesAiAnswerStatus.noVoice => (
-        Icons.mic_off_rounded,
-        AppColors.warning,
-        'No voice data reached the app. Press the AI button and speak again.',
-      ),
-      GlassesAiAnswerStatus.none => (
-        Icons.info_outline_rounded,
-        AppColors.textSecondary,
-        '',
-      ),
-    };
-    if (text.isEmpty) return const SizedBox.shrink();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -405,21 +486,132 @@ class _AnswerStatus extends StatelessWidget {
         color: color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              style: GoogleFonts.outfit(
-                fontSize: 13,
-                color: AppColors.textPrimary,
-                height: 1.35,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (busy)
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: color,
+                    ),
+                  ),
+                )
+              else
+                Icon(icon, color: color, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  text,
+                  style: GoogleFonts.outfit(
+                    fontSize: 13,
+                    color: AppColors.textPrimary,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (onRetry != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: onRetry,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  minimumSize: const Size(0, 34),
+                ),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(
+                  'Try again',
+                  style: GoogleFonts.outfit(fontWeight: FontWeight.w600),
+                ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The question as the server understood it, the AI's answer, and Play answer.
+class _AnswerView extends StatelessWidget {
+  final GlassesAiChatState state;
+  final bool playing;
+  final VoidCallback? onPlay;
+
+  const _AnswerView({required this.state, required this.playing, this.onPlay});
+
+  @override
+  Widget build(BuildContext context) {
+    final body = GoogleFonts.outfit(
+      fontSize: 13,
+      color: AppColors.textPrimary,
+      height: 1.4,
+    );
+    final label = body.copyWith(fontWeight: FontWeight.w700);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.success.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.smart_toy_outlined,
+                color: AppColors.success,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                'Answer received',
+                style: label.copyWith(color: AppColors.success),
+              ),
+            ],
           ),
+          const SizedBox(height: 10),
+          if (state.transcript.isNotEmpty) ...[
+            SelectableText.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'You asked: ', style: label),
+                  TextSpan(text: state.transcript, style: body),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          SelectableText.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: 'AI answer: ', style: label),
+                TextSpan(text: state.answerText, style: body),
+              ],
+            ),
+          ),
+          if (onPlay != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: _PlayButton(
+                label: 'Play answer',
+                playing: playing,
+                onTap: onPlay!,
+              ),
+            ),
+          ],
         ],
       ),
     );
