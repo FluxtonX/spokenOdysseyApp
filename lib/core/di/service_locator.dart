@@ -92,6 +92,7 @@ import '../../features/smart_glasses/data/datasources/glasses_local_datasource.d
 import '../../features/smart_glasses/data/datasources/glasses_remote_datasource.dart';
 import '../../features/smart_glasses/data/repositories/glasses_repository_impl.dart';
 import '../../features/smart_glasses/domain/repositories/glasses_repository.dart';
+import '../../features/smart_glasses/presentation/cubit/glasses_ai_chat_cubit.dart';
 import '../../features/smart_glasses/presentation/cubit/glasses_cubit.dart';
 
 final sl = GetIt.instance;
@@ -211,6 +212,9 @@ Future<void> initServiceLocator() async {
   // Cubits
   sl.registerLazySingleton(() => ConnectivityCubit(networkInfo: sl()));
   sl.registerLazySingleton(() => GlassesCubit(repository: sl()));
+  sl.registerLazySingleton(
+    () => GlassesAiChatCubit(repository: sl(), networkInfo: sl()),
+  );
   sl.registerLazySingleton(
     () => AuthCubit(
       signInUseCase: sl(),

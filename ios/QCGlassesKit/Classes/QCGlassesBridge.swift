@@ -38,6 +38,16 @@ public final class QCGlassesBridge: NSObject {
     /// Media counters pushed by the glasses (photos, videos, audio).
     public var onMediaCount: ((Int, Int, Int) -> Void)?
 
+    // AI chat (the glasses' AI button). The glasses stream Opus voice frames over BLE (cmd 0x59);
+    // the SDK decodes them itself with JieLi's Opus decoder and hands over PCM chunks
+    // (16 kHz, 16-bit, mono). All three run on the main queue.
+    /// Decoded voice from the glasses' microphone.
+    public var onAIChatVoice: ((Data) -> Void)?
+    /// Text from the SDK's AI chat. Declared by QCSDK; this SDK version never calls it.
+    public var onAIChatText: ((String) -> Void)?
+    /// Image from the glasses' AI photo mode.
+    public var onAIChatImage: ((Data) -> Void)?
+
     private override init() {
         super.init()
         #if !targetEnvironment(simulator) && canImport(QCSDK)
@@ -286,6 +296,17 @@ public final class QCGlassesBridge: NSObject {
         #endif
     }
 
+    // MARK: - AI chat
+
+    /// Ends the SDK's AI chat session: stops its AI heartbeat timer, sends device mode 0x0b
+    /// (SpeechRecognitionStop) and stops its Opus decoder (from the QCSDK binary). The vendor
+    /// demo calls it once the voice data is in.
+    public func stopAIChat() {
+        #if !targetEnvironment(simulator) && canImport(QCSDK)
+        QCSDKManager.shareInstance().stopAIChat()
+        #endif
+    }
+
     // MARK: - Media download (Wi‑Fi)
 
     /// SSID of the glasses' Wi‑Fi hotspot, known once the SDK opened it for a download.
@@ -423,6 +444,21 @@ extension QCGlassesBridge: QCSDKManagerDelegate {
 
     public func didUpdateMedia(withPhotoCount photo: Int, videoCount video: Int, audioCount audio: Int, type: Int) {
         DispatchQueue.main.async { self.onMediaCount?(photo, video, audio) }
+    }
+
+    public func didReceiveAIChatVoiceData(_ pcmData: Data) {
+        // Copy: the SDK may reuse its buffer after this call returns.
+        let chunk = Data(pcmData)
+        DispatchQueue.main.async { self.onAIChatVoice?(chunk) }
+    }
+
+    public func didReceiveAIChatTextMessage(_ message: String) {
+        DispatchQueue.main.async { self.onAIChatText?(message) }
+    }
+
+    public func didReceiveAIChatImageData(_ imageData: Data) {
+        let image = Data(imageData)
+        DispatchQueue.main.async { self.onAIChatImage?(image) }
     }
 }
 #endif

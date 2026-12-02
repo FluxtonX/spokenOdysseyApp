@@ -1,4 +1,5 @@
 import '../../domain/entities/bluetooth_enable_result.dart';
+import '../../domain/entities/glasses_ai_chat.dart';
 import '../../domain/entities/glasses_audio_status.dart';
 import '../../domain/entities/glasses_device_settings.dart';
 import '../../domain/entities/glasses_media_item.dart';
@@ -6,6 +7,7 @@ import '../../domain/entities/glasses_work_mode.dart';
 import '../../domain/repositories/glasses_repository.dart';
 import '../datasources/glasses_local_datasource.dart';
 import '../datasources/glasses_remote_datasource.dart';
+import '../models/glasses_ai_chat_event_model.dart';
 import '../models/glasses_media_model.dart';
 
 class GlassesRepositoryImpl implements GlassesRepository {
@@ -52,6 +54,12 @@ class GlassesRepositoryImpl implements GlassesRepository {
 
   @override
   Stream<Map<String, dynamic>> get eventStream => remoteDataSource.eventStream;
+
+  @override
+  Stream<GlassesAiChatEvent> get aiChatEvents => remoteDataSource.eventStream
+      .map(GlassesAiChatEventModel.fromEvent)
+      .where((event) => event != null)
+      .cast<GlassesAiChatEvent>();
 
   @override
   Future<String?> getSavedDeviceAddress() =>

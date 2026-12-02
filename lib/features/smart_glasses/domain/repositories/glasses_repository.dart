@@ -1,4 +1,5 @@
 import '../entities/bluetooth_enable_result.dart';
+import '../entities/glasses_ai_chat.dart';
 import '../entities/glasses_audio_status.dart';
 import '../entities/glasses_device_settings.dart';
 import '../entities/glasses_media_item.dart';
@@ -17,6 +18,9 @@ abstract class GlassesRepository {
   Future<void> syncTime();
   Future<void> getBatteryLevel();
   Stream<Map<String, dynamic>> get eventStream;
+
+  /// AI voice chat sessions started with the glasses' AI button.
+  Stream<GlassesAiChatEvent> get aiChatEvents;
 
   // Saved device
   Future<String?> getSavedDeviceAddress();

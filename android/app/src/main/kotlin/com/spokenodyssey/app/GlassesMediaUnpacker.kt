@@ -335,7 +335,7 @@ object GlassesMediaUnpacker {
     }
 
     /** Duration in microseconds of one Opus packet, from its TOC byte (RFC 6716 §3.1). */
-    private fun opusPacketDurationUs(packet: ByteArray): Long {
+    internal fun opusPacketDurationUs(packet: ByteArray): Long {
         val toc = packet[0].toInt() and 0xFF
         val config = toc shr 3
         val frameUs = when {
@@ -353,8 +353,18 @@ object GlassesMediaUnpacker {
 
     private fun opusPacketsToWav(src: File, packetSize: Int, out: File): Boolean {
         val data = src.readBytes()
-        val packets = data.size / packetSize
-        if (packets == 0) return false
+        val count = data.size / packetSize
+        if (count == 0) return false
+        val packets = List(count) { i -> data.copyOfRange(i * packetSize, (i + 1) * packetSize) }
+        return opusPacketsToWav(packets, out)
+    }
+
+    /**
+     * Decodes raw Opus packets (one packet per list element, no container) to a 16-bit PCM WAV
+     * file with Android's built-in Opus decoder. Also used for the glasses' AI voice chat data.
+     */
+    internal fun opusPacketsToWav(packets: List<ByteArray>, out: File): Boolean {
+        if (packets.isEmpty()) return false
 
         // OpusHead identification header (mono, 16 kHz original rate, no pre-skip).
         val head = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).apply {
@@ -399,8 +409,8 @@ object GlassesMediaUnpacker {
                         if (inIndex >= 0) {
                             val buf = codec.getInputBuffer(inIndex)!!
                             buf.clear()
-                            if (next < packets) {
-                                val packet = data.copyOfRange(next * packetSize, (next + 1) * packetSize)
+                            if (next < packets.size) {
+                                val packet = packets[next]
                                 buf.put(packet)
                                 codec.queueInputBuffer(inIndex, 0, packet.size, ptsUs, 0)
                                 ptsUs += opusPacketDurationUs(packet)

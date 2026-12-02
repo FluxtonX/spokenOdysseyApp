@@ -8,6 +8,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../domain/entities/glasses_media_item.dart';
 import '../cubit/glasses_cubit.dart';
 import '../cubit/glasses_state.dart';
+import '../widgets/glasses_ai_chat_card.dart';
 import '../widgets/glasses_import_banner.dart';
 import '../widgets/glasses_media_tile.dart';
 import '../widgets/glasses_visuals.dart';
@@ -59,6 +60,8 @@ class SmartGlassesSettingsPage extends StatelessWidget {
               const SizedBox(height: 24),
               const GlassesSectionHeader(title: 'Capture'),
               _CaptureRow(state: state),
+              // Hidden while disconnected with no session; adds its own top gap.
+              const GlassesAiChatCard(),
               const SizedBox(height: 24),
               GlassesSectionHeader(
                 title: 'Glasses Library',

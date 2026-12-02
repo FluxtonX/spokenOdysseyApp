@@ -59,6 +59,9 @@ import UIKit
         QCGlassesBridge.shared.onBattery = { [weak self] level, charging in
             self?.sendEvent(name: "batteryUpdated", data: ["battery": level, "isCharging": charging])
         }
+        QCGlassesBridge.shared.onAIChatVoice = { [weak self] pcm in self?.aiChatVoice(pcm) }
+        QCGlassesBridge.shared.onAIChatText = { [weak self] text in self?.aiChatText(text) }
+        QCGlassesBridge.shared.onAIChatImage = { [weak self] image in self?.aiChatImage(image) }
     }
 
     func register(with binaryMessenger: FlutterBinaryMessenger) {
@@ -411,6 +414,7 @@ import UIKit
 
     private func unbind() {
         unbinding = true
+        finishAIChat(reason: "disconnected")
         if importing { cancelImport() }
         sdkReady = false
         QCGlassesBridge.shared.detachAll()
@@ -788,6 +792,214 @@ import UIKit
         return ["state": isConnected ? "paired" : "notPaired"]
     }
 
+    // MARK: - AI chat (glasses AI button)
+    //
+    // Same events as Android (`aiChatSessionStarted`, `aiChatData`, `aiChatSessionEnded`,
+    // `aiChatAudioReady`), but the iOS QCSDK hides the BLE frames: it decodes the glasses' Opus
+    // voice itself (JieLi decoder, 16 kHz / mono / 20 ms / 40-byte packets) and only calls
+    // `didReceiveAIChatVoiceData` with PCM (16 kHz, 16-bit, mono). It reports no session start or
+    // end either, so the first voice chunk starts a session and the session ends when the chunks
+    // stop (`aiChatSilenceTimeout`) or after `aiChatMaxDuration`. Then `stopAIChat` ends the SDK
+    // side (its AI heartbeat, device mode 0x0b, Opus decoder), as the vendor demo does.
+
+    private final class AIChatSession {
+        let id = Int64(Date().timeIntervalSince1970 * 1000)
+        let startedAt = Date()
+        var chunks = 0
+        var pcm = Data()
+    }
+
+    private static let aiChatSilenceTimeout: TimeInterval = 2.5
+    /// The vendor demo stops after 10 s; Android sessions measured ~10.7 s of audio.
+    private static let aiChatMaxDuration: TimeInterval = 15
+    /// Decoder output that trails `stopAIChat` must not open a new session.
+    private static let aiChatCooldown: TimeInterval = 1.5
+    private static let aiChatKeepSessions = 10
+
+    private var aiChatSession: AIChatSession?
+    private var aiChatLastSessionId: Int64?
+    private var aiChatEndedAt: Date?
+    private var aiChatSilenceTimer: Timer?
+    private var aiChatMaxTimer: Timer?
+
+    private func aiChatVoice(_ pcm: Data) {
+        guard !pcm.isEmpty else { return }
+        if aiChatSession == nil, let ended = aiChatEndedAt,
+           Date().timeIntervalSince(ended) < Self.aiChatCooldown {
+            return
+        }
+        let session = aiChatSession ?? beginAIChat()
+        session.chunks += 1
+        session.pcm.append(pcm)
+        sendEvent(name: "aiChatData", data: [
+            "sessionId": session.id,
+            "data": FlutterStandardTypedData(bytes: pcm),
+            "packetCount": session.chunks,
+            "bytes": session.pcm.count,
+            "format": "pcm16k",
+        ])
+        aiChatSilenceTimer?.invalidate()
+        aiChatSilenceTimer = Timer.scheduledTimer(withTimeInterval: Self.aiChatSilenceTimeout, repeats: false) { [weak self] _ in
+            self?.finishAIChat(reason: "silence")
+        }
+    }
+
+    private func beginAIChat() -> AIChatSession {
+        let session = AIChatSession()
+        aiChatSession = session
+        aiChatLastSessionId = session.id
+        NSLog("[GlassesAI] AI session started (id %lld)", session.id)
+        sendEvent(name: "aiChatSessionStarted", data: ["sessionId": session.id, "implicit": true])
+        aiChatMaxTimer?.invalidate()
+        aiChatMaxTimer = Timer.scheduledTimer(withTimeInterval: Self.aiChatMaxDuration, repeats: false) { [weak self] _ in
+            self?.finishAIChat(reason: "maxDuration")
+        }
+        return session
+    }
+
+    private func finishAIChat(reason: String) {
+        aiChatSilenceTimer?.invalidate()
+        aiChatSilenceTimer = nil
+        aiChatMaxTimer?.invalidate()
+        aiChatMaxTimer = nil
+        guard let session = aiChatSession else { return }
+        aiChatSession = nil
+        aiChatEndedAt = Date()
+        // Always: besides the glasses command it stops the SDK's own AI heartbeat timer.
+        QCGlassesBridge.shared.stopAIChat()
+        let durationMs = Int(Date().timeIntervalSince(session.startedAt) * 1000)
+        NSLog("[GlassesAI] AI session ended (id %lld, %@): %ld chunks, %ld PCM bytes, %ld ms",
+              session.id, reason, session.chunks, session.pcm.count, durationMs)
+        sendEvent(name: "aiChatSessionEnded", data: [
+            "sessionId": session.id,
+            "reason": reason,
+            "packetCount": session.chunks,
+            "bytes": session.pcm.count,
+            "durationMs": durationMs,
+        ])
+        saveAIChatAudio(session, sessionMs: durationMs)
+    }
+
+    /// Writes the session's PCM as `Documents/AI_CHAT/ai-<id>.wav` and reports it.
+    private func saveAIChatAudio(_ session: AIChatSession, sessionMs: Int) {
+        let pcm = session.pcm
+        let id = session.id
+        let chunks = session.chunks
+        guard !pcm.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let dir = Self.aiChatDirectory()
+            let url = dir.appendingPathComponent("ai-\(id).wav")
+            var saved = false
+            do {
+                try Self.wav(pcm16k: pcm).write(to: url, options: .atomic)
+                saved = true
+            } catch {
+                NSLog("[GlassesAI] couldn't save the AI session audio: %@", "\(error)")
+            }
+            Self.pruneAIChat(dir)
+            let audioMs = pcm.count / 32 // 16 kHz × 16-bit × mono = 32 bytes per ms
+            let (rms, peak) = Self.levels(pcm16: pcm)
+            let summary = "\(chunks) PCM chunks from QCSDK (decoded from the glasses' Opus frames), "
+                + "\(pcm.count) bytes = \(audioMs) ms of 16 kHz/16-bit/mono audio in a \(sessionMs) ms session; "
+                + String(format: "level RMS %.1f dBFS, peak %.1f dBFS", rms, peak)
+                + (saved ? "; saved \(url.lastPathComponent)" : "; not saved")
+            NSLog("[GlassesAI] AI session %lld data: %@", id, summary)
+            self?.sendEvent(name: "aiChatAudioReady", data: [
+                "sessionId": id,
+                "format": "pcm16k",
+                "summary": summary,
+                "packetCount": chunks,
+                "bytes": pcm.count,
+                "sessionDurationMs": sessionMs,
+                "pcmDurationMs": audioMs,
+                "audioPath": saved ? url.path : NSNull(),
+                "audioDurationMs": saved ? audioMs : 0,
+            ])
+        }
+    }
+
+    private func aiChatText(_ text: String) {
+        NSLog("[GlassesAI] AI text message (%ld chars)", text.count)
+        sendEvent(name: "aiChatText", data: [
+            "sessionId": (aiChatSession?.id ?? aiChatLastSessionId).map { $0 as Any } ?? NSNull(),
+            "text": text,
+        ])
+    }
+
+    private func aiChatImage(_ image: Data) {
+        let id = aiChatSession?.id ?? aiChatLastSessionId ?? Int64(Date().timeIntervalSince1970 * 1000)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let isPNG = image.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            let url = Self.aiChatDirectory()
+                .appendingPathComponent("ai-\(id)-image-\(Int(Date().timeIntervalSince1970)).\(isPNG ? "png" : "jpg")")
+            let saved = (try? image.write(to: url, options: .atomic)) != nil
+            NSLog("[GlassesAI] AI image (%ld bytes)%@", image.count, saved ? "" : ", not saved")
+            self?.sendEvent(name: "aiChatImage", data: [
+                "sessionId": id,
+                "bytes": image.count,
+                "path": saved ? url.path : NSNull(),
+            ])
+        }
+    }
+
+    private static func aiChatDirectory() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = docs.appendingPathComponent("AI_CHAT", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Keeps the files of the newest `aiChatKeepSessions` sessions (`ai-<id>…`).
+    private static func pruneAIChat(_ dir: URL) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+        func id(_ name: String) -> Int64? {
+            guard name.hasPrefix("ai-") else { return nil }
+            return Int64(name.dropFirst(3).prefix { $0.isNumber })
+        }
+        let keep = Set(Set(files.compactMap(id)).sorted(by: >).prefix(aiChatKeepSessions))
+        for name in files {
+            if let value = id(name), !keep.contains(value) {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private static func wav(pcm16k pcm: Data) -> Data {
+        func le32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        func le16(_ v: UInt16) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        let rate: UInt32 = 16000
+        var out = Data()
+        out.append(contentsOf: Array("RIFF".utf8)); out.append(le32(UInt32(36 + pcm.count)))
+        out.append(contentsOf: Array("WAVE".utf8))
+        out.append(contentsOf: Array("fmt ".utf8)); out.append(le32(16)); out.append(le16(1)); out.append(le16(1))
+        out.append(le32(rate)); out.append(le32(rate * 2)); out.append(le16(2)); out.append(le16(16))
+        out.append(contentsOf: Array("data".utf8)); out.append(le32(UInt32(pcm.count)))
+        out.append(pcm)
+        return out
+    }
+
+    /// RMS and peak level of 16-bit little-endian PCM, in dBFS (silence ≈ -inf, noise ≈ -5).
+    private static func levels(pcm16 pcm: Data) -> (rms: Double, peak: Double) {
+        var sum = 0.0
+        var peak = 0.0
+        var count = 0
+        pcm.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            var i = 0
+            while i + 1 < raw.count {
+                let sample = Int16(bitPattern: UInt16(raw[i]) | UInt16(raw[i + 1]) << 8)
+                let v = Double(sample) / 32768.0
+                sum += v * v
+                peak = max(peak, abs(v))
+                count += 1
+                i += 2
+            }
+        }
+        guard count > 0 else { return (-.infinity, -.infinity) }
+        let rms = (sum / Double(count)).squareRoot()
+        return (20 * log10(max(rms, 1e-9)), 20 * log10(max(peak, 1e-9)))
+    }
+
     // MARK: - CBCentralManagerDelegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -809,6 +1021,7 @@ import UIKit
                 central.connect(peripheral, options: connectOptions())
             }
         } else {
+            finishAIChat(reason: "disconnected")
             if sdkReady {
                 sdkReady = false
                 QCGlassesBridge.shared.detachAll()
@@ -844,6 +1057,7 @@ import UIKit
         guard targetPeripheral?.identifier == peripheral.identifier else { return }
         let wasReady = sdkReady
         sdkReady = false
+        finishAIChat(reason: "disconnected")
         QCGlassesBridge.shared.detach(peripheral)
         if importing { failImport(code: -1, detail: "glasses Bluetooth disconnected") }
         sendEvent(name: "connectionStateChanged", data: ["state": "disconnected"])

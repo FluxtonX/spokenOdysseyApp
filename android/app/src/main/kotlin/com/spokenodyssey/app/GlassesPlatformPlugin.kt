@@ -60,6 +60,12 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
 
     companion object {
         private const val ALBUM_DIR = "DCIM_1"
+        /** AI chat recordings; kept out of [ALBUM_DIR] so the album repair never touches them. */
+        private const val AI_CHAT_DIR = "AI_CHAT"
+
+        // Device notify (cmd 0x73) sub-types: data[6] = type, data[7] = value.
+        private const val NOTIFY_AI_SESSION_START = 0x03 // bc 73 02 00 c0 80 03 01
+        private const val NOTIFY_AI_SESSION_END = 0x0a   // bc 73 02 00 c6 d0 0a 01
         private const val PCM_SAMPLE_RATE = 16000 // GlassesControl.calculatePCMPlaybackDuration
 
         // QCOperatorDeviceMode values
@@ -89,6 +95,7 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
     private var bleReceiver: BroadcastReceiver? = null
     private var systemBtReceiver: BroadcastReceiver? = null
     private var audioLink: GlassesAudioLink? = null
+    private var aiChat: GlassesAiChat? = null
 
     /** True while a Wi-Fi transfer may be active on the glasses (set by importAlbum). */
     private var transferActive = false
@@ -122,6 +129,9 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
             }
         }
         try { LargeDataHandler.getInstance().removeBatteryCallBack("flutter") } catch (_: Throwable) {}
+        unregisterAiChat()
+        aiChat?.release()
+        aiChat = null
         audioLink?.stop()
         audioLink = null
         mainHandler.removeCallbacksAndMessages(null)
@@ -143,6 +153,11 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
         return File(base, ALBUM_DIR).apply { if (!exists()) mkdirs() }
     }
 
+    private fun aiChatDir(): File {
+        val base = app()?.getExternalFilesDir("") ?: context?.filesDir ?: File("/")
+        return File(base, AI_CHAT_DIR).apply { if (!exists()) mkdirs() }
+    }
+
     // ───────────────────────────── SDK init ─────────────────────────────
 
     private fun initSDK(ctx: Context) {
@@ -160,6 +175,7 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
         } catch (t: Throwable) {
             t.printStackTrace()
         }
+        aiChat = GlassesAiChat({ aiChatDir() }) { event, data -> sendEvent(event, data) }
         registerBleReceiver(app)
         registerSystemBluetoothReceiver(app)
         registerDeviceNotifications()
@@ -181,6 +197,7 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                     resetControlQueue()
                     transferActive = false
                     audioLink?.reset()
+                    stopAiChat()
                     sendEvent("connectionStateChanged", mapOf("state" to "disconnected"))
                 }
             }
@@ -191,6 +208,8 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                     LargeDataHandler.getInstance().initEnable()
                     BleOperateManager.getInstance().isReady = true
                 } catch (t: Throwable) { t.printStackTrace() }
+                // The SDK dropped the AI chat callback when the link went down; set it again.
+                registerAiChat()
 
                 sendEvent("connectionStateChanged", mapOf(
                     "state" to "connected",
@@ -224,6 +243,7 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                             BleOperateManager.getInstance().disconnect()
                         } catch (t: Throwable) { t.printStackTrace() }
                         resetControlQueue()
+                        stopAiChat()
                         sendEvent("bluetoothStateChanged", mapOf("enabled" to false))
                         sendEvent("connectionStateChanged", mapOf("state" to "disconnected"))
                     }
@@ -275,12 +295,41 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                             "call" to data[14].toInt(),
                             "system" to data[18].toInt()
                         ))
+                        NOTIFY_AI_SESSION_START -> if (data[7].toInt() == 0x01) aiChat?.onSessionStart()
+                        NOTIFY_AI_SESSION_END -> if (data[7].toInt() == 0x01) aiChat?.onSessionEnd()
                     }
                 }
             })
         } catch (t: Throwable) {
             t.printStackTrace()
         }
+        registerAiChat()
+    }
+
+    /**
+     * AI voice chat data (cmd 0x59) is delivered only to the callback set with initPackageNotify.
+     * The SDK keeps it in a map it clears whenever the link drops
+     * (QCBluetoothCallbackBigDataCloneReceiver.connectStatue → cleanMap), so this runs at start-up
+     * and again after every connection (onServiceDiscovered). Each call replaces the previous one.
+     */
+    private fun registerAiChat() {
+        try {
+            LargeDataHandler.getInstance().initPackageNotify { _, response ->
+                response?.subData?.let { aiChat?.onPacket(it) }
+            }
+        } catch (t: Throwable) {
+            t.printStackTrace()
+        }
+    }
+
+    private fun unregisterAiChat() {
+        try { LargeDataHandler.getInstance().removeGptNotify() } catch (_: Throwable) {}
+    }
+
+    /** Link down: close an open AI session with what arrived, and drop the data callback. */
+    private fun stopAiChat() {
+        aiChat?.onDisconnected()
+        unregisterAiChat()
     }
 
     // ───────────────────────────── Control queue ─────────────────────────────
@@ -435,6 +484,7 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                     if (transferActive) stopSdkTransfer()
                     BleOperateManager.getInstance().unBindDevice()
                     resetControlQueue()
+                    stopAiChat()
                     sendEvent("connectionStateChanged", mapOf("state" to "disconnected"))
                     result.success(true)
                 }

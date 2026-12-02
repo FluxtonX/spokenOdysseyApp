@@ -20,6 +20,7 @@ import 'core/network/api_client.dart';
 
 import 'features/connectivity/presentation/cubit/connectivity_cubit.dart';
 import 'features/connectivity/presentation/widgets/offline_banner.dart';
+import 'features/smart_glasses/presentation/cubit/glasses_ai_chat_cubit.dart';
 import 'features/smart_glasses/presentation/cubit/glasses_cubit.dart';
 
 void main() async {
@@ -43,6 +44,12 @@ class SpokenOdysseyApp extends StatelessWidget {
           create: (context) => sl<ConnectivityCubit>(),
         ),
         BlocProvider<GlassesCubit>(create: (context) => sl<GlassesCubit>()),
+        // Not lazy: AI sessions can start (glasses AI button) before the
+        // Smart Glasses screen is opened.
+        BlocProvider<GlassesAiChatCubit>(
+          create: (context) => sl<GlassesAiChatCubit>(),
+          lazy: false,
+        ),
       ],
       child: MaterialApp(
         title: 'Spoken Odyssey',
