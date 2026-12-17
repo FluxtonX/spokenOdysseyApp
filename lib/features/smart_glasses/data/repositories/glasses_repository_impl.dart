@@ -95,6 +95,10 @@ class GlassesRepositoryImpl implements GlassesRepository {
       remoteDataSource.setVoiceWakeup(enabled);
 
   @override
+  Future<bool> sendAiSignal(GlassesAiSignal signal) =>
+      remoteDataSource.setAiSpeakState(signal.code);
+
+  @override
   Future<bool> setVolume({int? music, int? call, int? system}) =>
       remoteDataSource.setVolume(music: music, call: call, system: system);
 

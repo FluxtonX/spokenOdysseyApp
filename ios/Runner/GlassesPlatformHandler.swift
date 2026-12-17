@@ -205,6 +205,13 @@ import UIKit
                 result(["ok": ok, "enabled": enabled])
             }
 
+        case "setAiSpeakState":
+            guard isConnected, let status = args?["status"] as? Int else { return result(false) }
+            QCGlassesBridge.shared.setAISpeakMode(status) { ok in
+                NSLog("[GlassesAI] AI speak state 0x%lx sent: %@", status, ok ? "ok" : "failed")
+                result(ok)
+            }
+
         case "setVolume":
             guard isConnected else { return result(["ok": false]) }
             QCGlassesBridge.shared.setVolume(

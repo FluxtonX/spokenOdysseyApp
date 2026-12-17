@@ -32,6 +32,9 @@ abstract class GlassesRemoteDataSource {
   Future<GlassesDeviceSettings?> getDeviceSettings();
   Future<bool?> setWearDetection(bool enabled);
   Future<bool?> setVoiceWakeup(bool enabled);
+
+  /// Tells the glasses what the AI is doing (QGAISpeakMode value).
+  Future<bool> setAiSpeakState(int status);
   Future<bool> setVolume({int? music, int? call, int? system});
 
   Future<Map<String, int>?> getVideoConfig();
@@ -201,6 +204,18 @@ class GlassesRemoteDataSourceImpl implements GlassesRemoteDataSource {
   @override
   Future<bool?> setVoiceWakeup(bool enabled) =>
       _setToggle('setVoiceWakeup', enabled);
+
+  @override
+  Future<bool> setAiSpeakState(int status) async {
+    try {
+      final ok = await _methodChannel.invokeMethod<bool>('setAiSpeakState', {
+        'status': status,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   Future<bool> setVolume({int? music, int? call, int? system}) async {

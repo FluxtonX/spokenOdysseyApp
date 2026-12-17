@@ -54,3 +54,5 @@ app.*.map.json
 /.agents/
 /package.json
 /package-lock.json
+config.bat
+node_modules

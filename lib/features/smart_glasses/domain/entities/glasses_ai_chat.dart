@@ -50,6 +50,23 @@ enum GlassesAiAnswerStatus {
   noVoice,
 }
 
+/// What the app tells the glasses the AI is doing, so they can react (tone,
+/// light, "no network" prompt). Vendor SDK: Android `aiVoicePlay`, iOS
+/// `setAISpeekModel` (QGAISpeakMode); both send BLE command 0x48.
+enum GlassesAiSignal {
+  speaking(0x01, 'Speaking'),
+  speakingDone(0x03, 'Done speaking'),
+  thinking(0x04, 'Thinking'),
+  thinkingDone(0x06, 'Done thinking'),
+  noNetwork(0xF1, 'No network');
+
+  /// The QGAISpeakMode value sent to the glasses.
+  final int code;
+  final String label;
+
+  const GlassesAiSignal(this.code, this.label);
+}
+
 /// A session's voice data after the native side analysed and saved it.
 class GlassesAiChatAudio {
   /// `opus` (decoded Opus packets), `pcm16k` (16 kHz / 16-bit / mono PCM),

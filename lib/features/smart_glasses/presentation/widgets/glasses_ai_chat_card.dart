@@ -60,6 +60,7 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
       return;
     }
     try {
+      context.read<GlassesAiChatCubit>().stopSpeaking();
       await _player.stop();
       if (filePath != null && filePath.isNotEmpty) {
         await _player.setFilePath(filePath);
@@ -80,10 +81,16 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
     }
   }
 
-  /// Plays the downloaded answer, or streams it while the download runs.
-  /// Whether it is heard on the glasses or the phone follows the system
-  /// audio route (glasses speaker when they are the connected audio device).
+  /// Plays the answer: its audio file (or URL while downloading), or the
+  /// phone's text-to-speech when the answer came without audio. Whether it is
+  /// heard on the glasses or the phone follows the system audio route
+  /// (glasses speaker when they are the connected Bluetooth audio device).
   void _playAnswer(GlassesAiChatState state) {
+    if (!state.hasAnswerAudio) {
+      final cubit = context.read<GlassesAiChatCubit>();
+      state.speakingAnswer ? cubit.stopSpeaking() : cubit.speakAnswer();
+      return;
+    }
     _togglePlay(
       _answerKey,
       filePath: state.answerAudioPath,
@@ -98,9 +105,11 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
       (c) => c.state.isConnected,
     );
     return BlocConsumer<GlassesAiChatCubit, GlassesAiChatState>(
-      listenWhen: (a, b) => a.sessionId != b.sessionId,
+      listenWhen: (a, b) =>
+          a.sessionId != b.sessionId || (!a.speakingAnswer && b.speakingAnswer),
       listener: (context, state) {
-        // A new session replaces the old recording and answer.
+        // A new session replaces the old recording and answer, and the
+        // spoken answer doesn't play over a recording.
         if (_playingKey != null) {
           _player.stop();
           setState(() => _playingKey = null);
@@ -136,6 +145,17 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
                     if (state.phase == GlassesAiChatPhase.ended) ...[
                       const SizedBox(height: 12),
                       _answerSection(state),
+                      if (state.glassesSignals.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Sent to glasses: '
+                          '${state.glassesSignals.map((s) => s.label).join(' → ')}',
+                          style: GoogleFonts.outfit(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
                     ],
                     if (state.audio != null) ...[
                       const SizedBox(height: 12),
@@ -263,8 +283,8 @@ class _GlassesAiChatCardState extends State<GlassesAiChatCard> {
       case GlassesAiAnswerStatus.received:
         return _AnswerView(
           state: state,
-          playing: _playingKey == _answerKey,
-          onPlay: state.hasAnswerAudio ? () => _playAnswer(state) : null,
+          playing: _playingKey == _answerKey || state.speakingAnswer,
+          onPlay: () => _playAnswer(state),
         );
       case GlassesAiAnswerStatus.internetRequired:
         return _StatusBanner(
@@ -575,19 +595,29 @@ class _AnswerView extends StatelessWidget {
                 size: 20,
               ),
               const SizedBox(width: 10),
-              Text(
-                'Answer received',
-                style: label.copyWith(color: AppColors.success),
+              Expanded(
+                child: Text(
+                  state.answerIsTest
+                      ? 'Test reply received (no AI yet)'
+                      : 'Answer received',
+                  style: label.copyWith(color: AppColors.success),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          if (state.transcript.isNotEmpty) ...[
+          if (state.transcript.isNotEmpty || state.answerIsTest) ...[
             SelectableText.rich(
               TextSpan(
                 children: [
                   TextSpan(text: 'You asked: ', style: label),
-                  TextSpan(text: state.transcript, style: body),
+                  TextSpan(
+                    text: state.transcript.isNotEmpty
+                        ? state.transcript
+                        : 'your recorded question (tap Play voice below). '
+                              'Speech-to-text comes with the AI service.',
+                    style: body,
+                  ),
                 ],
               ),
             ),
@@ -596,7 +626,10 @@ class _AnswerView extends StatelessWidget {
           SelectableText.rich(
             TextSpan(
               children: [
-                TextSpan(text: 'AI answer: ', style: label),
+                TextSpan(
+                  text: state.answerIsTest ? 'Test reply: ' : 'AI answer: ',
+                  style: label,
+                ),
                 TextSpan(text: state.answerText, style: body),
               ],
             ),
