@@ -552,6 +552,18 @@ class GlassesPlatformPlugin : FlutterPlugin, ActivityAware, MethodChannel.Method
                         }
                     }
                 }
+                "setAiSpeakState" -> {
+                    // Tells the glasses what the AI is doing (cmd 0x48, SDK "语音播报"): 1 speaking,
+                    // 3 done speaking, 4 thinking, 6 done thinking, 0xF1 no network. Same values as
+                    // the iOS QGAISpeakMode; the glasses don't answer it.
+                    val status = call.argument<Int>("status")
+                    if (status == null || !BleOperateManager.getInstance().isConnected) {
+                        result.success(false)
+                    } else {
+                        LargeDataHandler.getInstance().aiVoicePlay(status, null)
+                        result.success(true)
+                    }
+                }
                 "setVolume" -> setVolume(call, result)
                 "getVideoConfig" -> {
                     enqueueControl(byteArrayOf(0x02, 0x02), 2) { resp ->

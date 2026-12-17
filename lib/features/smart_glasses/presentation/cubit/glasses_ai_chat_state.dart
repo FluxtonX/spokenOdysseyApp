@@ -28,6 +28,15 @@ class GlassesAiChatState {
   /// Shown for [GlassesAiAnswerStatus.failed].
   final String answerError;
 
+  /// The answer is a placeholder from the on-phone test responder.
+  final bool answerIsTest;
+
+  /// The phone is speaking the answer (text-to-speech).
+  final bool speakingAnswer;
+
+  /// AI states sent to the glasses for this question, in order.
+  final List<GlassesAiSignal> glassesSignals;
+
   /// One-off status line, e.g. a button press that was ignored.
   final String notice;
   final String imagePath;
@@ -55,6 +64,9 @@ class GlassesAiChatState {
     this.answerAudioUrl = '',
     this.answerAudioPath = '',
     this.answerError = '',
+    this.answerIsTest = false,
+    this.speakingAnswer = false,
+    this.glassesSignals = const [],
     this.notice = '',
     this.imagePath = '',
     this.audio,
@@ -72,6 +84,7 @@ class GlassesAiChatState {
       answer == GlassesAiAnswerStatus.sending ||
       answer == GlassesAiAnswerStatus.thinking;
 
+  /// The answer has its own audio file/URL (otherwise the phone speaks it).
   bool get hasAnswerAudio =>
       answerAudioPath.isNotEmpty || answerAudioUrl.isNotEmpty;
 
@@ -97,6 +110,9 @@ class GlassesAiChatState {
     String? answerAudioUrl,
     String? answerAudioPath,
     String? answerError,
+    bool? answerIsTest,
+    bool? speakingAnswer,
+    List<GlassesAiSignal>? glassesSignals,
     String? notice,
     String? imagePath,
     GlassesAiChatAudio? audio,
@@ -117,6 +133,9 @@ class GlassesAiChatState {
       answerAudioUrl: answerAudioUrl ?? this.answerAudioUrl,
       answerAudioPath: answerAudioPath ?? this.answerAudioPath,
       answerError: answerError ?? this.answerError,
+      answerIsTest: answerIsTest ?? this.answerIsTest,
+      speakingAnswer: speakingAnswer ?? this.speakingAnswer,
+      glassesSignals: glassesSignals ?? this.glassesSignals,
       notice: notice ?? this.notice,
       imagePath: imagePath ?? this.imagePath,
       audio: audio ?? this.audio,

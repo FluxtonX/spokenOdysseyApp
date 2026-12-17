@@ -7,12 +7,17 @@ class GlassesAiAnswer {
   final String answerText;
 
   /// The answer as speech (absolute URL), or empty when the server sent none.
+  /// Without it the phone speaks [answerText] itself.
   final String audioUrl;
+
+  /// A placeholder reply from the on-phone test responder, not an AI answer.
+  final bool isTest;
 
   const GlassesAiAnswer({
     required this.transcript,
     required this.answerText,
     this.audioUrl = '',
+    this.isTest = false,
   });
 
   bool get hasAudio => audioUrl.isNotEmpty;

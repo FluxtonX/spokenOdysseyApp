@@ -298,6 +298,18 @@ public final class QCGlassesBridge: NSObject {
 
     // MARK: - AI chat
 
+    /// Tells the glasses what the AI is doing (QGAISpeakMode: 1 speaking, 3 done speaking,
+    /// 4 thinking, 6 done thinking, 0xF1 no network). Same command (0x48) as Android aiVoicePlay.
+    public func setAISpeakMode(_ raw: Int, completion: @escaping (Bool) -> Void) {
+        let reply = Once<Bool>(timeout: 4, fallback: false) { completion($0) }
+        #if !targetEnvironment(simulator) && canImport(QCSDK)
+        guard let mode = QGAISpeakMode(rawValue: raw) else { return reply(false) }
+        QCSDKCmdCreator.setAISpeekModel(mode) { ok, _ in reply(ok) }
+        #else
+        reply(false)
+        #endif
+    }
+
     /// Ends the SDK's AI chat session: stops its AI heartbeat timer, sends device mode 0x0b
     /// (SpeechRecognitionStop) and stops its Opus decoder (from the QCSDK binary). The vendor
     /// demo calls it once the voice data is in.

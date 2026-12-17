@@ -7,17 +7,22 @@ import '../../../../core/network/network_info.dart';
 import '../../domain/entities/glasses_ai_answer.dart';
 import '../../domain/entities/glasses_ai_chat.dart';
 import '../../domain/repositories/glasses_ai_repository.dart';
+import '../../domain/repositories/glasses_ai_speaker.dart';
 import '../../domain/repositories/glasses_repository.dart';
 import 'glasses_ai_chat_state.dart';
 
 /// Follows AI voice chat sessions started with the glasses' AI button:
 /// idle → listening → receiving → ended. The glasses end a session by
-/// themselves (~10 s of voice); the recorded question is then sent to the
-/// server and its answer shown: preparing → sending → thinking → received,
-/// or internet required / timeout / failed. One press = one question.
+/// themselves (~10 s of voice); the recorded question is then answered:
+/// preparing → sending → thinking → received (spoken aloud), or internet
+/// required / timeout / failed. One press = one question.
+///
+/// Like the vendor app, the glasses are told what the AI is doing
+/// (thinking, speaking, no network) so they can react.
 class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
   final GlassesRepository repository;
   final GlassesAiRepository aiRepository;
+  final GlassesAiSpeaker speaker;
   final NetworkInfo networkInfo;
   StreamSubscription<GlassesAiChatEvent>? _subscription;
   Timer? _voiceFileTimer;
@@ -26,6 +31,9 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
 
   /// Numbers each answer request; results of an older one are dropped.
   int _askId = 0;
+
+  /// Numbers each spoken answer, so stopping and finishing end it only once.
+  int _speakId = 0;
 
   /// A session the glasses started while the previous answer was still on
   /// its way. Its events are ignored so the pending answer isn't lost.
@@ -47,6 +55,7 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
   GlassesAiChatCubit({
     required this.repository,
     required this.aiRepository,
+    required this.speaker,
     required this.networkInfo,
   }) : super(const GlassesAiChatState()) {
     _subscription = repository.aiChatEvents.listen(_onEvent);
@@ -57,6 +66,40 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
     if (!state.canRetryAnswer) return;
     emit(state.copyWith(notice: ''));
     _ask();
+  }
+
+  /// Speaks the answer (again) with the phone's text-to-speech; the glasses
+  /// are told "speaking" meanwhile. Heard on the glasses when they are the
+  /// phone's Bluetooth audio device.
+  Future<void> speakAnswer() async {
+    if (state.answer != GlassesAiAnswerStatus.received ||
+        state.answerText.isEmpty ||
+        state.speakingAnswer) {
+      return;
+    }
+    final id = ++_speakId;
+    emit(state.copyWith(speakingAnswer: true));
+    _signal(GlassesAiSignal.speaking);
+    try {
+      await speaker.speak(state.answerText);
+    } catch (e) {
+      debugPrint('[GlassesAI] answer not spoken: $e');
+    }
+    _finishSpeaking(id);
+  }
+
+  Future<void> stopSpeaking() async {
+    if (!state.speakingAnswer) return;
+    final id = _speakId;
+    await speaker.stop();
+    _finishSpeaking(id);
+  }
+
+  void _finishSpeaking(int id) {
+    if (id != _speakId || !state.speakingAnswer) return;
+    _speakId++; // a late completion of the same answer does nothing
+    _signal(GlassesAiSignal.speakingDone);
+    emit(state.copyWith(speakingAnswer: false));
   }
 
   void _onEvent(GlassesAiChatEvent event) {
@@ -102,6 +145,12 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
     _ignoredSessionId = null;
     _voiceFileTimer?.cancel();
     _askId++; // a late answer audio download must not touch the new session
+    if (state.speakingAnswer) {
+      // A new question interrupts the spoken answer.
+      _speakId++;
+      speaker.stop();
+      _signal(GlassesAiSignal.speakingDone);
+    }
     debugPrint('[GlassesAI] session started ($sessionId)');
     emit(
       GlassesAiChatState(
@@ -219,13 +268,18 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
         answerAudioUrl: '',
         answerAudioPath: '',
         answerError: '',
+        answerIsTest: false,
+        glassesSignals: const [],
       ),
     );
+    // AI answers need the internet (as in the vendor app), so the offline
+    // path is the same with the on-phone test reply.
     if (!await networkInfo.checkNow()) {
       if (current()) _emitOffline();
       return;
     }
     if (!current()) return;
+    _signal(GlassesAiSignal.thinking);
 
     try {
       final answer = await aiRepository.askWithVoice(
@@ -240,8 +294,9 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
       if (!current()) return;
       debugPrint(
         '[GlassesAI] answer received (${answer.answerText.length} chars, '
-        'audio: ${answer.hasAudio})',
+        'audio: ${answer.hasAudio}, test: ${answer.isTest})',
       );
+      _signal(GlassesAiSignal.thinkingDone);
       emit(
         state.copyWith(
           answer: GlassesAiAnswerStatus.received,
@@ -249,14 +304,19 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
           transcript: answer.transcript,
           answerText: answer.answerText,
           answerAudioUrl: answer.audioUrl,
+          answerIsTest: answer.isTest,
         ),
       );
       if (answer.hasAudio) {
         _saveAnswerAudio(askId, answer.audioUrl, audio.audioPath);
+      } else {
+        // No audio from the AI: the phone says the answer (hands-free).
+        speakAnswer();
       }
     } on GlassesAiAnswerException catch (e) {
       if (!current()) return;
       debugPrint('[GlassesAI] answer failed (${e.kind.name}): ${e.message}');
+      _signal(GlassesAiSignal.thinkingDone);
       switch (e.kind) {
         case GlassesAiAnswerErrorKind.offline:
           // Tell "no internet" apart from "server unreachable".
@@ -280,6 +340,7 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
     } catch (e) {
       if (!current()) return;
       debugPrint('[GlassesAI] answer failed: $e');
+      _signal(GlassesAiSignal.thinkingDone);
       _emitFailed(e.toString());
     }
   }
@@ -300,12 +361,27 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
   }
 
   void _emitOffline() {
+    _signal(GlassesAiSignal.noNetwork);
     emit(
       state.copyWith(
         answer: GlassesAiAnswerStatus.internetRequired,
         offline: true,
       ),
     );
+  }
+
+  /// Tells the glasses what the AI is doing; logged, and listed on the card
+  /// once sent.
+  void _signal(GlassesAiSignal signal) {
+    final sessionId = state.sessionId;
+    repository.sendAiSignal(signal).then((ok) {
+      debugPrint(
+        '[GlassesAI] glasses signal ${signal.label} '
+        '(0x${signal.code.toRadixString(16)}): ${ok ? 'sent' : 'not sent'}',
+      );
+      if (!ok || state.sessionId != sessionId) return;
+      emit(state.copyWith(glassesSignals: [...state.glassesSignals, signal]));
+    });
   }
 
   void _emitFailed(String message) {
@@ -369,6 +445,7 @@ class GlassesAiChatCubit extends Cubit<GlassesAiChatState> {
     _subscription?.cancel();
     _voiceFileTimer?.cancel();
     _stallTimer?.cancel();
+    speaker.stop();
     return super.close();
   }
 }

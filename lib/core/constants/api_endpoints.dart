@@ -134,6 +134,10 @@ class ApiEndpoints {
 
   // Smart Glasses AI voice chat: the recorded question in, the answer out.
   static String get glassesVoiceChat => '$baseUrl/ai/glasses/voice-chat';
+
+  /// Off until the backend team adds [glassesVoiceChat]. While off, glasses
+  /// AI questions get an on-phone test reply and nothing is sent to the server.
+  static const bool glassesVoiceChatOnServer = false;
   static String get insightsSummary => '$baseUrl/insights/summary';
 
   // Story Layers Endpoints

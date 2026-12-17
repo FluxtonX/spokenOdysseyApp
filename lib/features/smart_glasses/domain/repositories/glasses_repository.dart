@@ -36,6 +36,9 @@ abstract class GlassesRepository {
   Future<GlassesDeviceSettings?> getDeviceSettings();
   Future<bool?> setWearDetection(bool enabled);
   Future<bool?> setVoiceWakeup(bool enabled);
+
+  /// Tells the glasses what the AI is doing; false when it couldn't be sent.
+  Future<bool> sendAiSignal(GlassesAiSignal signal);
   Future<bool> setVolume({int? music, int? call, int? system});
 
   // Camera settings (stored locally & synced to glasses)

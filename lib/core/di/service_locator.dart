@@ -92,8 +92,11 @@ import '../../features/smart_glasses/data/datasources/glasses_ai_remote_datasour
 import '../../features/smart_glasses/data/datasources/glasses_local_datasource.dart';
 import '../../features/smart_glasses/data/datasources/glasses_remote_datasource.dart';
 import '../../features/smart_glasses/data/repositories/glasses_ai_repository_impl.dart';
+import '../../features/smart_glasses/data/repositories/glasses_ai_speaker_impl.dart';
+import '../../features/smart_glasses/data/repositories/glasses_ai_test_repository_impl.dart';
 import '../../features/smart_glasses/data/repositories/glasses_repository_impl.dart';
 import '../../features/smart_glasses/domain/repositories/glasses_ai_repository.dart';
+import '../../features/smart_glasses/domain/repositories/glasses_ai_speaker.dart';
 import '../../features/smart_glasses/domain/repositories/glasses_repository.dart';
 import '../../features/smart_glasses/presentation/cubit/glasses_ai_chat_cubit.dart';
 import '../../features/smart_glasses/presentation/cubit/glasses_cubit.dart';
@@ -167,9 +170,14 @@ Future<void> initServiceLocator() async {
   sl.registerLazySingleton<GlassesRepository>(
     () => GlassesRepositoryImpl(remoteDataSource: sl(), localDataSource: sl()),
   );
+  // Glasses AI answers: an on-phone test reply until the backend's
+  // AI endpoint exists (see ApiEndpoints.glassesVoiceChatOnServer).
   sl.registerLazySingleton<GlassesAiRepository>(
-    () => GlassesAiRepositoryImpl(remoteDataSource: sl()),
+    () => ApiEndpoints.glassesVoiceChatOnServer
+        ? GlassesAiRepositoryImpl(remoteDataSource: sl())
+        : const GlassesAiTestRepositoryImpl(),
   );
+  sl.registerLazySingleton<GlassesAiSpeaker>(() => GlassesAiSpeakerImpl());
   sl.registerLazySingleton<AuthRepository>(
     () => AuthRepositoryImpl(
       remoteDataSource: sl(),
@@ -225,6 +233,7 @@ Future<void> initServiceLocator() async {
     () => GlassesAiChatCubit(
       repository: sl(),
       aiRepository: sl(),
+      speaker: sl(),
       networkInfo: sl(),
     ),
   );
